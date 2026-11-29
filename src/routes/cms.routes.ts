@@ -250,6 +250,15 @@ export function sermonClean(b: any) {
     verses: lines(b.verses, 40, 60), note: txt(b.note, 600),
   };
 }
+/** Prayer points sent on the same link (hocfam.org/prayer?k=…): a heading, who leads, and each point with its Bible text */
+export function prayerClean(b: any) {
+  const pts = (Array.isArray(b.points) ? b.points : []).slice(0, 40).map((p: any) => ({ h: s(p?.h, 300), refs: s(p?.refs, 160) })).filter((p: any) => p.h || p.refs);
+  return {
+    kind: 'prayer', title: s(b.title, 140) || 'Prayer points', preacher: s(b.preacher, 80), role: s(b.role, 60),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(String(b.date)) ? String(b.date) : '', service: s(b.service, 80), points: pts, note: txt(b.note, 600),
+  };
+}
+const kindOf = (v: any) => (v === 'prayer' ? 'prayer' : 'sermon');
 router.get('/public/sermon-prep/check', wrap(async (req, res) => {
   if (tooMany(req, 120)) return res.status(429).json({ message: 'Too many tries. Please wait a little.' });
   res.json({ ok: await sermonKeyOk(req.query.k) });
@@ -272,23 +281,25 @@ router.post('/public/sermon-prep', wrap(async (req, res) => {
   const b = req.body || {};
   const me = await whoIs(b.k, b.phone, b.pin);
   if (me.err) return res.status(me.err.startsWith('This link') ? 403 : 400).json({ message: me.err });
-  const it = sermonClean(b);
-  if (!it.title && !it.points.length) return res.status(400).json({ message: 'Type the sermon title first.' });
+  const kind = kindOf(b.kind);
+  const it: any = kind === 'prayer' ? prayerClean(b) : sermonClean(b);
+  if (kind === 'prayer' && !it.points.length) return res.status(400).json({ message: 'Type at least one prayer point.' });
+  if (kind === 'sermon' && !it.title && !it.points.length) return res.status(400).json({ message: 'Type the sermon title first.' });
   const hash = me.hash || await bcrypt.hash(String(b.pin), 10);
   const id = parseInt(b.id, 10);
   if (id) {   // changing one of their own sermons: Church Studio collects the new version
-    const row = (await q('SELECT id, phone_key FROM cms_sermon_prep WHERE id = ?', [id]))[0];
-    if (!row || row.phone_key !== me.pk) return res.status(403).json({ message: 'That sermon is not under your phone number.' });
+    const row = (await q('SELECT id, phone_key, kind FROM cms_sermon_prep WHERE id = ?', [id]))[0];
+    if (!row || row.phone_key !== me.pk || kindOf(row.kind) !== kind) return res.status(403).json({ message: kind === 'prayer' ? 'Those prayer points are not under your phone number.' : 'That sermon is not under your phone number.' });
     await q('UPDATE cms_sermon_prep SET title = ?, preacher = ?, sdate = ?, data = ?, pin_hash = ?, collected = 0, edited = 1, at = CURRENT_TIMESTAMP WHERE id = ?', [it.title, it.preacher, it.date, JSON.stringify(it), hash, id]);
     return res.json({ ok: true, id });
   }
   // sending the same service again (not yet collected) replaces it
-  const same = (await q('SELECT id FROM cms_sermon_prep WHERE phone_key = ? AND sdate = ? AND collected = 0 ORDER BY id DESC LIMIT 1', [me.pk, it.date]))[0];
+  const same = (await q('SELECT id FROM cms_sermon_prep WHERE phone_key = ? AND sdate = ? AND kind = ? AND collected = 0 ORDER BY id DESC LIMIT 1', [me.pk, it.date, kind]))[0];
   if (same) {
     await q('UPDATE cms_sermon_prep SET title = ?, preacher = ?, data = ?, pin_hash = ?, at = CURRENT_TIMESTAMP WHERE id = ?', [it.title, it.preacher, JSON.stringify(it), hash, same.id]);
     return res.json({ ok: true, id: same.id });
   }
-  const r: any = await q('INSERT INTO cms_sermon_prep (title, preacher, sdate, data, phone_key, pin_hash) VALUES (?, ?, ?, ?, ?, ?)', [it.title, it.preacher, it.date, JSON.stringify(it), me.pk, hash]);
+  const r: any = await q('INSERT INTO cms_sermon_prep (title, preacher, sdate, data, phone_key, pin_hash, kind) VALUES (?, ?, ?, ?, ?, ?, ?)', [it.title, it.preacher, it.date, JSON.stringify(it), me.pk, hash, kind]);
   await q('DELETE FROM cms_sermon_prep WHERE collected = 1 AND at < NOW() - INTERVAL 365 DAY');
   res.json({ ok: true, id: r.insertId, firstPin: !me.hash });
 }));
@@ -299,7 +310,7 @@ router.post('/public/sermon-prep/mine', wrap(async (req, res) => {
   const me = await whoIs(b.k, b.phone, b.pin);
   if (me.err) return res.status(me.err.startsWith('This link') ? 403 : 400).json({ message: me.err });
   if (!me.hash) return res.json({ ok: true, items: [] });
-  const rows = await q('SELECT id, data, collected, at FROM cms_sermon_prep WHERE phone_key = ? ORDER BY id DESC LIMIT 30', [me.pk]);
+  const rows = await q('SELECT id, data, collected, at FROM cms_sermon_prep WHERE phone_key = ? AND kind = ? ORDER BY id DESC LIMIT 30', [me.pk, kindOf(b.kind)]);
   res.json({ ok: true, items: rows.map((r: any) => { let d: any = {}; try { d = JSON.parse(r.data); } catch (e) { /* skip */ } return { id: r.id, collected: !!r.collected, at: r.at, data: d }; }) });
 }));
 

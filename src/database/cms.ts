@@ -167,6 +167,7 @@ const TABLES: string[] = [
     phone_key VARCHAR(10) NOT NULL DEFAULT '',
     pin_hash VARCHAR(100) NOT NULL DEFAULT '',
     edited TINYINT NOT NULL DEFAULT 0,
+    kind VARCHAR(10) NOT NULL DEFAULT 'sermon',
     at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX (collected)
   ) ${T}`,
@@ -208,6 +209,7 @@ const COLUMNS: string[] = [
   "ALTER TABLE cms_sermon_prep ADD COLUMN pin_hash VARCHAR(100) NOT NULL DEFAULT ''",
   "ALTER TABLE cms_sermon_prep ADD COLUMN edited TINYINT NOT NULL DEFAULT 0",
   'ALTER TABLE cms_sermon_prep ADD INDEX phone_key (phone_key)',
+  "ALTER TABLE cms_sermon_prep ADD COLUMN kind VARCHAR(10) NOT NULL DEFAULT 'sermon'",
 ];
 export async function ensureCmsTables(connection: any) {
   for (const sql of TABLES) {

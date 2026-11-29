@@ -228,13 +228,15 @@ router.post('/sermon-prep/key', async (req, res) => {
     res.json({ ok: true });
   } catch (e: any) { res.status(500).json({ ok: false, message: e.message }); }
 });
-router.get('/sermon-prep/pending', async (_req, res) => {
+router.get('/sermon-prep/pending', async (req, res) => {
   try {
-    const [rows]: any = await pool.query('SELECT id, data, at, edited FROM cms_sermon_prep WHERE collected = 0 ORDER BY id LIMIT 50');
-    res.json({ ok: true, items: rows.map((r: any) => { let d: any = {}; try { d = JSON.parse(r.data); } catch (e) {} return Object.assign(d, { webId: r.id, t: new Date(r.at).getTime(), edited: !!r.edited }); }) });
+    // ?all=1: sermons and prayer points (Church Studio from Nov 2026); without it only sermons, so older copies never mistake prayer points for a sermon
+    const all = String(req.query.all || '') === '1';
+    const [rows]: any = await pool.query('SELECT id, data, at, edited, kind FROM cms_sermon_prep WHERE collected = 0' + (all ? '' : " AND kind = 'sermon'") + ' ORDER BY id LIMIT 50');
+    res.json({ ok: true, items: rows.map((r: any) => { let d: any = {}; try { d = JSON.parse(r.data); } catch (e) {} return Object.assign(d, { webId: r.id, t: new Date(r.at).getTime(), edited: !!r.edited, kind: r.kind || 'sermon' }); }) });
   } catch (e: any) { res.status(500).json({ ok: false, message: e.message }); }
 });
-/** A preacher forgot their PIN: the media team clears it, and the next sermon they send sets a new one */
+/** A preacher forgot their PIN: the media team clears it, and the next sermon or prayer list they send sets a new one */
 router.post('/sermon-prep/reset-pin', async (req, res) => {
   try {
     const pk = phoneKey(req.body?.phone);
