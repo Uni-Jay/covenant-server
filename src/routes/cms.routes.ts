@@ -252,7 +252,7 @@ export function sermonClean(b: any) {
 }
 /** Prayer points sent on the same link (hocfam.org/prayer?k=…): a heading, who leads, and each point with its Bible text */
 export function prayerClean(b: any) {
-  const pts = (Array.isArray(b.points) ? b.points : []).slice(0, 40).map((p: any) => ({ h: s(p?.h, 300), refs: s(p?.refs, 160) })).filter((p: any) => p.h || p.refs);
+  const pts = (Array.isArray(b.points) ? b.points : []).slice(0, 120).map((p: any) => ({ h: s(p?.h, 300), refs: s(p?.refs, 160) })).filter((p: any) => p.h || p.refs);
   return {
     kind: 'prayer', title: s(b.title, 140) || 'Prayer points', preacher: s(b.preacher, 80), role: s(b.role, 60),
     date: /^\d{4}-\d{2}-\d{2}$/.test(String(b.date)) ? String(b.date) : '', service: s(b.service, 80), points: pts, note: txt(b.note, 600),
