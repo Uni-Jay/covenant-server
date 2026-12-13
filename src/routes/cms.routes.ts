@@ -259,6 +259,16 @@ export function prayerClean(b: any) {
   };
 }
 const kindOf = (v: any) => (v === 'prayer' ? 'prayer' : 'sermon');
+/** The sermon as the preacher's own PDF (optional). Kept until Church Studio has its copy; at most 6 MB. */
+function pdfOf(b: any): { buf: Buffer | null; name: string; err?: string } {
+  if (!b || typeof b.pdf !== 'string' || !b.pdf) return { buf: null, name: '' };
+  const m = b.pdf.match(/^data:application\/(?:pdf|octet-stream);base64,(.+)$/);
+  if (!m) return { buf: null, name: '', err: 'That file is not a PDF.' };
+  const buf = Buffer.from(m[1], 'base64');
+  if (buf.length > 6 * 1024 * 1024) return { buf: null, name: '', err: 'The PDF is bigger than 6 MB. Please send a smaller PDF (or just the typed sermon).' };
+  if (buf.slice(0, 5).toString() !== '%PDF-') return { buf: null, name: '', err: 'That file is not a PDF.' };
+  return { buf, name: s(String(b.pdfName || 'sermon.pdf').replace(/[\\/:*?"<>|]+/g, ' '), 150) || 'sermon.pdf' };
+}
 router.get('/public/sermon-prep/check', wrap(async (req, res) => {
   if (tooMany(req, 120)) return res.status(429).json({ message: 'Too many tries. Please wait a little.' });
   res.json({ ok: await sermonKeyOk(req.query.k) });
@@ -284,22 +294,32 @@ router.post('/public/sermon-prep', wrap(async (req, res) => {
   const kind = kindOf(b.kind);
   const it: any = kind === 'prayer' ? prayerClean(b) : sermonClean(b);
   if (kind === 'prayer' && !it.points.length) return res.status(400).json({ message: 'Type at least one prayer point.' });
+  const pdf = kind === 'sermon' ? pdfOf(b) : { buf: null, name: '' };
+  if (pdf.err) return res.status(400).json({ message: pdf.err });
+  if (kind === 'sermon' && !it.title && pdf.buf) it.title = pdf.name.replace(/\.pdf$/i, '').slice(0, 140);
   if (kind === 'sermon' && !it.title && !it.points.length) return res.status(400).json({ message: 'Type the sermon title first.' });
+  const setPdf = async (rowId: number) => {   // a new PDF replaces the old one; "remove" clears it; otherwise the old one stays
+    if (pdf.buf) await q('UPDATE cms_sermon_prep SET pdf = ?, pdf_name = ? WHERE id = ?', [pdf.buf, pdf.name, rowId]);
+    else if (b.pdfRemove) await q("UPDATE cms_sermon_prep SET pdf = NULL, pdf_name = '' WHERE id = ?", [rowId]);
+  };
   const hash = me.hash || await bcrypt.hash(String(b.pin), 10);
   const id = parseInt(b.id, 10);
   if (id) {   // changing one of their own sermons: Church Studio collects the new version
     const row = (await q('SELECT id, phone_key, kind FROM cms_sermon_prep WHERE id = ?', [id]))[0];
     if (!row || row.phone_key !== me.pk || kindOf(row.kind) !== kind) return res.status(403).json({ message: kind === 'prayer' ? 'Those prayer points are not under your phone number.' : 'That sermon is not under your phone number.' });
     await q('UPDATE cms_sermon_prep SET title = ?, preacher = ?, sdate = ?, data = ?, pin_hash = ?, collected = 0, edited = 1, at = CURRENT_TIMESTAMP WHERE id = ?', [it.title, it.preacher, it.date, JSON.stringify(it), hash, id]);
+    await setPdf(id);
     return res.json({ ok: true, id });
   }
   // sending the same service again (not yet collected) replaces it
   const same = (await q('SELECT id FROM cms_sermon_prep WHERE phone_key = ? AND sdate = ? AND kind = ? AND collected = 0 ORDER BY id DESC LIMIT 1', [me.pk, it.date, kind]))[0];
   if (same) {
     await q('UPDATE cms_sermon_prep SET title = ?, preacher = ?, data = ?, pin_hash = ?, at = CURRENT_TIMESTAMP WHERE id = ?', [it.title, it.preacher, JSON.stringify(it), hash, same.id]);
+    await setPdf(same.id);
     return res.json({ ok: true, id: same.id });
   }
   const r: any = await q('INSERT INTO cms_sermon_prep (title, preacher, sdate, data, phone_key, pin_hash, kind) VALUES (?, ?, ?, ?, ?, ?, ?)', [it.title, it.preacher, it.date, JSON.stringify(it), me.pk, hash, kind]);
+  await setPdf(r.insertId);
   await q('DELETE FROM cms_sermon_prep WHERE collected = 1 AND at < NOW() - INTERVAL 365 DAY');
   res.json({ ok: true, id: r.insertId, firstPin: !me.hash });
 }));
@@ -310,8 +330,8 @@ router.post('/public/sermon-prep/mine', wrap(async (req, res) => {
   const me = await whoIs(b.k, b.phone, b.pin);
   if (me.err) return res.status(me.err.startsWith('This link') ? 403 : 400).json({ message: me.err });
   if (!me.hash) return res.json({ ok: true, items: [] });
-  const rows = await q('SELECT id, data, collected, at FROM cms_sermon_prep WHERE phone_key = ? AND kind = ? ORDER BY id DESC LIMIT 30', [me.pk, kindOf(b.kind)]);
-  res.json({ ok: true, items: rows.map((r: any) => { let d: any = {}; try { d = JSON.parse(r.data); } catch (e) { /* skip */ } return { id: r.id, collected: !!r.collected, at: r.at, data: d }; }) });
+  const rows = await q('SELECT id, data, collected, at, pdf_name, (pdf IS NOT NULL) AS has_pdf FROM cms_sermon_prep WHERE phone_key = ? AND kind = ? ORDER BY id DESC LIMIT 30', [me.pk, kindOf(b.kind)]);
+  res.json({ ok: true, items: rows.map((r: any) => { let d: any = {}; try { d = JSON.parse(r.data); } catch (e) { /* skip */ } return { id: r.id, collected: !!r.collected, at: r.at, data: d, pdfName: r.has_pdf || r.pdf_name ? r.pdf_name : '' }; }) });
 }));
 
 // ------------------------------------------------------------------ member portal sign-up (website account + link to the church register)

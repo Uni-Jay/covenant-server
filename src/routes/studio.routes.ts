@@ -228,12 +228,20 @@ router.post('/sermon-prep/key', async (req, res) => {
     res.json({ ok: true });
   } catch (e: any) { res.status(500).json({ ok: false, message: e.message }); }
 });
+/** The preacher's own PDF of a sermon, for Church Studio to keep */
+router.get('/sermon-prep/pdf/:id', async (req, res) => {
+  try {
+    const [rows]: any = await pool.query('SELECT pdf, pdf_name FROM cms_sermon_prep WHERE id = ?', [parseInt(req.params.id, 10) || 0]);
+    if (!rows[0] || !rows[0].pdf) return res.status(404).json({ ok: false, message: 'No PDF' });
+    res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', 'attachment; filename="' + String(rows[0].pdf_name || 'sermon.pdf').replace(/"/g, '') + '"'); res.send(rows[0].pdf);
+  } catch (e: any) { res.status(500).json({ ok: false, message: e.message }); }
+});
 router.get('/sermon-prep/pending', async (req, res) => {
   try {
     // ?all=1: sermons and prayer points (Church Studio from Nov 2026); without it only sermons, so older copies never mistake prayer points for a sermon
     const all = String(req.query.all || '') === '1';
-    const [rows]: any = await pool.query('SELECT id, data, at, edited, kind FROM cms_sermon_prep WHERE collected = 0' + (all ? '' : " AND kind = 'sermon'") + ' ORDER BY id LIMIT 50');
-    res.json({ ok: true, items: rows.map((r: any) => { let d: any = {}; try { d = JSON.parse(r.data); } catch (e) {} return Object.assign(d, { webId: r.id, t: new Date(r.at).getTime(), edited: !!r.edited, kind: r.kind || 'sermon' }); }) });
+    const [rows]: any = await pool.query('SELECT id, data, at, edited, kind, pdf_name, (pdf IS NOT NULL) AS has_pdf FROM cms_sermon_prep WHERE collected = 0' + (all ? '' : " AND kind = 'sermon'") + ' ORDER BY id LIMIT 50');
+    res.json({ ok: true, items: rows.map((r: any) => { let d: any = {}; try { d = JSON.parse(r.data); } catch (e) {} return Object.assign(d, { webId: r.id, t: new Date(r.at).getTime(), edited: !!r.edited, kind: r.kind || 'sermon', hasPdf: !!r.has_pdf, pdfName: r.has_pdf ? r.pdf_name : '' }); }) });
   } catch (e: any) { res.status(500).json({ ok: false, message: e.message }); }
 });
 /** A preacher forgot their PIN: the media team clears it, and the next sermon or prayer list they send sets a new one */
@@ -249,6 +257,8 @@ router.post('/sermon-prep/ack', async (req, res) => {
   try {
     const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map((x: any) => parseInt(x, 10)).filter((x: number) => x > 0).slice(0, 100);
     if (ids.length) await pool.query('UPDATE cms_sermon_prep SET collected = 1 WHERE id IN (?)', [ids]);
+    // Church Studio keeps its own copy of each PDF; the website keeps them two weeks more, then frees the space
+    await pool.query("UPDATE cms_sermon_prep SET pdf = NULL WHERE collected = 1 AND pdf IS NOT NULL AND at < NOW() - INTERVAL 14 DAY");
     res.json({ ok: true });
   } catch (e: any) { res.status(500).json({ ok: false, message: e.message }); }
 });
